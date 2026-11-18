@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ChangeEvent } from 'react'
-import { Archive, ClipboardCheck, ExternalLink, FolderOpen, MessageSquare, Save, Search, Settings, X } from 'lucide-react'
+import { Archive, ChevronLeft, ClipboardCheck, ExternalLink, FolderOpen, MessageSquare, Save, Search, Settings, X } from 'lucide-react'
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import ReceiptArchive from './ReceiptArchive'
 import Admin from './Admin'
@@ -212,7 +212,19 @@ function ReviewDesk() {
   const editFormRef = useRef<HTMLFormElement | null>(null)
   const editDocumentLayoutRef = useRef<HTMLDivElement | null>(null)
   const resizingPreviewRef = useRef(false)
+  const previousViewRef = useRef(view)
+  const archiveScrollPositionRef = useRef<{ x: number, y: number } | null>(null)
+  const restoreArchiveScrollRef = useRef(false)
   useEffect(() => () => questionController.current?.abort(), [selectedPropertyId])
+
+  const restoreArchiveScrollPosition = useCallback(() => {
+    if (!restoreArchiveScrollRef.current || !archiveScrollPositionRef.current) return
+    const position = archiveScrollPositionRef.current
+    restoreArchiveScrollRef.current = false
+    window.requestAnimationFrame(() => {
+      if (previousViewRef.current === 'archive') window.scrollTo(position.x, position.y)
+    })
+  }, [])
 
   const activePreviewLayout = previewLayout.locationKey === locationKey
     ? previewLayout
@@ -267,8 +279,18 @@ function ReviewDesk() {
 
   useEffect(() => {
     document.title = `${pageTitle} | Renovation archive`
+    const previousView = previousViewRef.current
+    previousViewRef.current = view
+    if (previousView === 'archive' && view === 'edit') {
+      archiveScrollPositionRef.current = { x: window.scrollX, y: window.scrollY }
+      restoreArchiveScrollRef.current = false
+    } else if (previousView === 'edit' && view === 'archive') {
+      restoreArchiveScrollRef.current = archiveScrollPositionRef.current !== null
+    } else {
+      restoreArchiveScrollRef.current = false
+    }
     window.scrollTo(0, 0)
-  }, [pageTitle])
+  }, [pageTitle, view])
 
   useEffect(() => {
     let active = true
@@ -788,7 +810,11 @@ function ReviewDesk() {
       <main className={editId ? 'page-content is-editing' : 'page-content'}>
         {view !== 'archive' && <section className="page-heading">
           <div>
-            <p className="eyebrow">{view === 'home' ? 'RENOVATION ARCHIVE' : 'DOCUMENTS'}</p>
+            {view !== 'edit' && <p className="eyebrow">{view === 'home' ? 'RENOVATION ARCHIVE' : 'DOCUMENTS'}</p>}
+            {view === 'edit' && <Link className="edit-back-link" to="/archive">
+              <ChevronLeft size={16} aria-hidden="true" />
+              Back to archive
+            </Link>}
             <h1 id="page-title">{pageTitle}</h1>
           </div>
           {view === 'review' && <div className="review-actions">
@@ -897,6 +923,7 @@ function ReviewDesk() {
           propertyId={selectedPropertyId}
           refreshVersion={archiveVersion}
           updatedReceipt={lastSavedReceipt}
+          onReady={restoreArchiveScrollPosition}
         />
 
         {view === 'admin' && selectedPropertyId && <Admin

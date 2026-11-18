@@ -308,6 +308,26 @@ input:disabled {
   margin-bottom: 26px;
 }
 
+.edit-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+  color: var(--forest);
+  font-size: 12px;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.edit-back-link:hover {
+  text-decoration: underline;
+}
+
+.edit-back-link:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 3px;
+}
+
 .eyebrow {
   margin: 0 0 8px;
   color: var(--forest);

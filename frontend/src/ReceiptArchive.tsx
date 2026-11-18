@@ -41,11 +41,12 @@ function statusLabel(status: string) {
   return status === 'Completed' ? 'Reviewed' : status === 'NeedsReview' ? 'Needs review' : status
 }
 
-function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt }: {
+function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt, onReady }: {
   active: boolean
   propertyId: string
   refreshVersion: number
   updatedReceipt: Receipt | null
+  onReady: () => void
 }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters)
   const [applied, setApplied] = useState<Filters>(emptyFilters)
@@ -79,6 +80,7 @@ function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt }: 
     if (!active || !propertyId) return
     const controller = new AbortController()
     async function load() {
+      let archiveReady = false
       setPending(true)
       setError('')
       try {
@@ -90,8 +92,11 @@ function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt }: 
         const body = await response.json() as ArchivePage
         if (!controller.signal.aborted) {
           setResult(body)
-          if (body.items.length === 0 && body.totalCount > 0 && page > Math.ceil(body.totalCount / body.pageSize)) {
-            setPage(Math.ceil(body.totalCount / body.pageSize))
+          const lastPage = Math.ceil(body.totalCount / body.pageSize)
+          if (body.items.length === 0 && body.totalCount > 0 && page > lastPage) {
+            setPage(lastPage)
+          } else {
+            archiveReady = true
           }
           setSelected((current) => current
             ? body.items.find((receipt) => receipt.id === current.id) ?? (updatedReceipt?.id === current.id ? updatedReceipt : current)
@@ -100,12 +105,15 @@ function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt }: 
       } catch (requestError) {
         if (!controller.signal.aborted) setError(requestError instanceof Error ? requestError.message : 'Could not load archive.')
       } finally {
-        if (!controller.signal.aborted) setPending(false)
+        if (!controller.signal.aborted) {
+          setPending(false)
+          if (archiveReady) onReady()
+        }
       }
     }
     void load()
     return () => controller.abort()
-  }, [active, propertyId, query, refreshVersion, retry, updatedReceipt])
+  }, [active, onReady, propertyId, query, refreshVersion, retry, updatedReceipt])
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
