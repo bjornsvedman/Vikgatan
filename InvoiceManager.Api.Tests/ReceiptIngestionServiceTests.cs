@@ -368,6 +368,39 @@ public sealed class ReceiptIngestionServiceTests(PostgresFixture fixture)
     }
 
     [Fact]
+    public async Task FailedExtraction_DeleteAndReupload_AllowsAnotherScan()
+    {
+        _extractionProvider.ExceptionToThrow = new HttpRequestException("synthetic provider failure");
+        var service = CreateIngestionService(enabled: true, _extractionProvider, _embeddingProvider);
+        var (file, stream) = CreateFile("receipt.pdf", "%PDF-1.4\nfailed scan");
+        Guid failedId;
+        using (stream)
+        {
+            var failed = await service.IngestAsync(file, CancellationToken.None, Property.DefaultPropertyId);
+            failedId = failed.Receipt!.Id;
+            Assert.Equal(ReceiptProcessingStatus.Failed, failed.Receipt.Status);
+            Assert.Contains(await _reviewService.GetReviewQueueAsync(CancellationToken.None, Property.DefaultPropertyId),
+                receipt => receipt.Id == failedId);
+
+            Assert.True(await service.DeleteAsync(failedId, CancellationToken.None));
+            Assert.False(File.Exists(Path.Combine(_storageRoot, failedId.ToString("N") + ".pdf")));
+            Assert.DoesNotContain(await _reviewService.GetReviewQueueAsync(CancellationToken.None, Property.DefaultPropertyId),
+                receipt => receipt.Id == failedId);
+        }
+
+        _extractionProvider.ExceptionToThrow = null;
+        var (retryFile, retryStream) = CreateFile("receipt.pdf", "%PDF-1.4\nfailed scan");
+        using (retryStream)
+        {
+            var retry = await service.IngestAsync(retryFile, CancellationToken.None, Property.DefaultPropertyId);
+            Assert.Equal(ReceiptIngestionStatus.Created, retry.Status);
+            Assert.NotEqual(failedId, retry.Receipt!.Id);
+            Assert.Equal(ReceiptProcessingStatus.NeedsReview, retry.Receipt.Status);
+            Assert.Equal(2, _extractionProvider.Calls);
+        }
+    }
+
+    [Fact]
     public async Task GetReviewQueueAsync_ReturnsPendingAndNeedsReviewOldestFirst()
     {
         var oldest = CreateReceipt(ReceiptProcessingStatus.Pending, DateTimeOffset.UtcNow.AddMinutes(-2));

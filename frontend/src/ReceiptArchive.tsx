@@ -41,11 +41,12 @@ function statusLabel(status: string) {
   return status === 'Completed' ? 'Reviewed' : status === 'NeedsReview' ? 'Needs review' : status
 }
 
-function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt, onReady }: {
+function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt, deletedReceiptIds, onReady }: {
   active: boolean
   propertyId: string
   refreshVersion: number
   updatedReceipt: Receipt | null
+  deletedReceiptIds: string[]
   onReady: () => void
 }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters)
@@ -58,9 +59,10 @@ function ReceiptArchive({ active, propertyId, refreshVersion, updatedReceipt, on
   const [error, setError] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [retry, setRetry] = useState(0)
-  const [selected, setSelected] = useState<Receipt | null>(null)
+  const [selection, setSelected] = useState<Receipt | null>(null)
   const detailRef = useRef<HTMLElement>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const selected = selection && !deletedReceiptIds.includes(selection.id) ? selection : null
   const selectedId = selected?.id
 
   useEffect(() => {

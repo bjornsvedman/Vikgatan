@@ -1387,7 +1387,8 @@ h3 {
 }
 
 .button-primary,
-.button-secondary {
+.button-secondary,
+.button-delete {
   min-height: 36px;
   padding: 0 13px;
   border: 1px solid var(--forest);
@@ -1413,6 +1414,20 @@ h3 {
 
 .button-secondary:hover:not(:disabled) {
   background: #edf3ed;
+}
+
+.button-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #8b2f27;
+  background: var(--surface);
+  border-color: #d7aaa5;
+}
+
+.button-delete:hover:not(:disabled) {
+  background: #fbefed;
+  border-color: #8b2f27;
 }
 
 .detail-empty {
@@ -1589,6 +1604,7 @@ h3 {
 
   .form-actions > div {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .form-actions button {

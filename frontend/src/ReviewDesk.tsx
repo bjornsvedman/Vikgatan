@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ChangeEvent } from 'react'
-import { Archive, ChevronLeft, ClipboardCheck, ExternalLink, FolderOpen, MessageSquare, Save, Search, Settings, X } from 'lucide-react'
+import { Archive, ChevronLeft, ClipboardCheck, ExternalLink, FolderOpen, MessageSquare, Save, Search, Settings, Trash2, X } from 'lucide-react'
 import { Link, NavLink, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import ReceiptArchive from './ReceiptArchive'
 import Admin from './Admin'
@@ -182,6 +182,7 @@ function ReviewDesk() {
   const pageTitle = view === 'home' ? 'Ask your receipts' : view === 'archive' ? 'Receipt archive' : view === 'review' ? 'Review receipts' : view === 'edit' ? 'Edit reviewed receipt' : view === 'admin' ? 'Admin' : 'Page not found'
   const [archiveVersion, setArchiveVersion] = useState(0)
   const [lastSavedReceipt, setLastSavedReceipt] = useState<Receipt | null>(null)
+  const [deletedReceiptIds, setDeletedReceiptIds] = useState<string[]>([])
   const [previewLayout, setPreviewLayout] = useState({
     locationKey,
     collapsed: false,
@@ -198,6 +199,7 @@ function ReviewDesk() {
   const [requestToken, setRequestToken] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [folderImport, setFolderImport] = useState<FolderImportReport | null>(null)
   const [error, setError] = useState('')
@@ -269,9 +271,9 @@ function ReviewDesk() {
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault() }
-    if (reviewDirty || saving || projectsState.saving) window.addEventListener('beforeunload', warn)
+    if (reviewDirty || saving || deleting || projectsState.saving) window.addEventListener('beforeunload', warn)
     return () => window.removeEventListener('beforeunload', warn)
-  }, [reviewDirty, saving, projectsState.saving])
+  }, [reviewDirty, saving, deleting, projectsState.saving])
 
   const configureFolderInput = useCallback((element: HTMLInputElement | null) => {
     element?.setAttribute('webkitdirectory', '')
@@ -389,7 +391,7 @@ function ReviewDesk() {
 
   async function selectProperty(propertyId: string) {
     if (!propertyId || propertyId === selectedPropertyId) return
-    if (saving || projectsState.saving || (reviewDirty && !window.confirm('Discard unsaved review or property changes?'))) return
+    if (saving || deleting || projectsState.saving || (reviewDirty && !window.confirm('Discard unsaved review or property changes?'))) return
     setError('')
     setNotice('')
     try {
@@ -429,12 +431,56 @@ function ReviewDesk() {
   }
 
   function selectReceipt(receipt: Receipt) {
-    if (saving || (reviewDirty && !window.confirm('Discard unsaved receipt review?'))) return
+    if (saving || deleting || (reviewDirty && !window.confirm('Discard unsaved receipt review?'))) return
     setSelectedId(receipt.id)
     setReviewDraft(toDraft(receipt))
     setError('')
     setSaveError('')
     setNotice('')
+  }
+
+  async function deleteReviewReceipt() {
+    if (!selectedReceipt || saving || deleting || uploading || projectsState.saving) return
+    const receipt = selectedReceipt
+    const unsavedWarning = reviewDirty ? ' Unsaved review changes will also be lost.' : ''
+    if (!window.confirm(`Permanently delete "${receipt.fileName}" and its stored original file? This cannot be undone.${unsavedWarning}`)) return
+
+    setDeleting(true)
+    setError('')
+    setNotice('')
+    let protectedReceipt = false
+    try {
+      const response = await fetch(`/api/documents/${encodeURIComponent(receipt.id)}`, { method: 'DELETE' })
+      protectedReceipt = response.status === 409
+      if (!response.ok) throw await responseError(response)
+
+      const remaining = receipts.filter(item => item.id !== receipt.id)
+      const next = remaining[0]
+      setReceipts(remaining)
+      setSelectedId(next?.id ?? null)
+      setReviewDraft(next ? toDraft(next) : null)
+      setSaveError('')
+      setSaveIssues([])
+      setDeletedReceiptIds(current => [...current, receipt.id])
+      setLastSavedReceipt(current => current?.id === receipt.id ? null : current)
+      setArchiveVersion(version => version + 1)
+      questionController.current?.abort()
+      setAsking(false)
+      setQuestionResponse(null)
+      setNotice('Receipt deleted. You can upload the document again.')
+      try {
+        await refreshQueue(next?.id)
+      } catch (refreshError) {
+        setError(refreshError instanceof Error
+          ? `Receipt deleted, but the review queue could not be refreshed: ${refreshError.message}`
+          : 'Receipt deleted, but the review queue could not be refreshed.')
+      }
+    } catch (requestError) {
+      const message = requestError instanceof Error ? requestError.message : 'Could not delete receipt.'
+      setError(protectedReceipt ? message : `${message} The receipt may have been deleted; reload before retrying.`)
+    } finally {
+      setDeleting(false)
+    }
   }
 
   async function uploadReceipt(event: ChangeEvent<HTMLInputElement>) {
@@ -753,7 +799,7 @@ function ReviewDesk() {
       const target = event.target
       const link = target instanceof Element ? target.closest('a') : null
       if (!link || link.target === '_blank' || !link.getAttribute('href')?.startsWith('/') || link.getAttribute('href') === pathname) return
-      if (saving || projectsState.saving || (reviewDirty && !window.confirm('Discard unsaved review or property changes?'))) {
+      if (saving || deleting || projectsState.saving || (reviewDirty && !window.confirm('Discard unsaved review or property changes?'))) {
         event.preventDefault(); event.stopPropagation()
       } else {
         if (reviewDirty) {
@@ -774,7 +820,7 @@ function ReviewDesk() {
               aria-label="Default property"
               onChange={(event) => void selectProperty(event.target.value)}
               value={selectedPropertyId}
-              disabled={properties.length === 0 || uploading || projectsState.saving}
+              disabled={properties.length === 0 || uploading || deleting || projectsState.saving}
             >
               {properties.map((property) => <option key={property.id} value={property.id}>{property.name}</option>)}
             </select>
@@ -782,7 +828,7 @@ function ReviewDesk() {
               type="button"
               className="text-button"
               onClick={() => void createProperty()}
-              disabled={loading || uploading || projectsState.saving}
+              disabled={loading || uploading || deleting || projectsState.saving}
             >
               Add property
             </button>
@@ -794,7 +840,7 @@ function ReviewDesk() {
               type="file"
               accept=".pdf,.jpg,.jpeg,.png,.webp"
               onChange={(event) => void uploadReceipt(event)}
-              disabled={uploading || !requestToken || !selectedPropertyId}
+              disabled={uploading || deleting || !requestToken || !selectedPropertyId}
             />
           </label>
         </div>
@@ -826,7 +872,7 @@ function ReviewDesk() {
                 type="file"
                 multiple
                 onChange={(event) => void importFolder(event)}
-                disabled={uploading || !requestToken || !selectedPropertyId}
+                disabled={uploading || deleting || !requestToken || !selectedPropertyId}
                 aria-label="Select a folder to import receipts from"
               />
             </label>
@@ -923,6 +969,7 @@ function ReviewDesk() {
           propertyId={selectedPropertyId}
           refreshVersion={archiveVersion}
           updatedReceipt={lastSavedReceipt}
+          deletedReceiptIds={deletedReceiptIds}
           onReady={restoreArchiveScrollPosition}
         />
 
@@ -955,6 +1002,7 @@ function ReviewDesk() {
                     className={`queue-item${receipt.id === selectedId ? ' is-selected' : ''}`}
                     key={receipt.id}
                     onClick={() => selectReceipt(receipt)}
+                    disabled={deleting}
                     type="button"
                   >
                     <span className="queue-item-top">
@@ -982,7 +1030,7 @@ function ReviewDesk() {
                 {editId ? <Link to="/archive">Back to archive</Link> : <p>Upload a file or choose an item from the queue.</p>}
               </div>
             ) : (
-              <form ref={editFormRef} aria-busy={saving} inert={saving} onSubmit={(event) => { event.preventDefault(); void saveReview(false) }}>
+              <form ref={editFormRef} aria-busy={saving || deleting} inert={saving || deleting} onSubmit={(event) => { event.preventDefault(); void saveReview(false) }}>
                 <div className="detail-heading">
                   <div className="document-title">
                     <span className="file-type">{selectedReceipt.fileName.split('.').pop()?.toUpperCase() ?? 'FILE'}</span>
@@ -1249,6 +1297,7 @@ function ReviewDesk() {
                       <button className="button-secondary edit-action" type="submit" disabled={saving || !requestToken}>Save draft changes</button>
                       <button className="button-primary edit-action" type="button" disabled={saving || !requestToken} onClick={() => void saveReview(true)}><Save size={16} aria-hidden="true" />{saving ? 'Saving...' : 'Confirm and save'}</button>
                     </> : <>
+                      <button className="button-delete" type="button" disabled={saving || deleting || uploading || projectsState.saving} onClick={() => void deleteReviewReceipt()}><Trash2 size={16} aria-hidden="true" />{deleting ? 'Deleting…' : 'Delete receipt'}</button>
                       <button className="button-secondary" type="submit" disabled={saving || !requestToken}>{saving ? 'Saving…' : 'Save draft'}</button>
                       <button className="button-primary" type="button" disabled={saving || !requestToken} onClick={() => void saveReview(true)}>{saving ? 'Saving…' : 'Mark reviewed'}</button>
                     </>}
